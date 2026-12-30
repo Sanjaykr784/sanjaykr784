@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src https://api.github.com">
+<title>Portfolio admin</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;max-width:700px;margin:auto;padding:20px}
+input,textarea{width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-bottom:8px}button{padding:8px 14px;margin:4px 4px 4px 0;cursor:pointer}
+fieldset{margin:10px 0}label,legend{font-weight:600;text-transform:capitalize}</style></head><body>
+<h1>Portfolio admin</h1>
+<div id="login"><label>GitHub token<input type="password" id="tok" autocomplete="off"></label><button id="go">Log in</button></div>
+<div id="form"></div><button id="save" hidden>Save changes</button><div id="cvbox" hidden><h2>CV vault</h2>
+<label>CV PDF<input type="file" id="pdf" accept="application/pdf"></label>
+<label>Tokens, one per line, with your own note after a space. Delete a line to revoke it.<textarea id="list" rows="6"></textarea></label>
+<p>Keep a private copy of this list. Notes are not uploaded.</p>
+<button id="add">New token</button><button id="pub">Encrypt and publish CV</button></div>
+<p id="msg" role="status"></p>
+<script>
+const API='https://api.github.com/repos/Sanjaykr784/sanjaykr784/contents/index.html';
+let token,sha,data;const blank={};
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+async function gh(opt={}){const r=await fetch(API,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'}});
+if(!r.ok)throw Error('GitHub error '+r.status+'. Check the token and its permission.');return r.json()}
+const block=n=>n.parentElement.closest('li,[class*=card],[class*=item]');
+function draw(){form.replaceChildren();const seen=new Set();
+data.body.querySelectorAll('nav,section,footer').forEach(sec=>{const box=el('details',{},el('summary',{textContent:sec.id||sec.tagName.toLowerCase()}));
+const w=data.createTreeWalker(sec,4);let n;
+while(n=w.nextNode()){const node=n;if(!node.textContent.trim()||node.parentElement.closest('script,style'))continue;
+const b=block(node);if(b&&!seen.has(b)){seen.add(b);box.append(el('hr'),el('button',{textContent:'Duplicate block below',onclick:()=>{b.after(b.cloneNode(true));draw()}}),el('button',{textContent:'Delete block below',onclick:()=>{b.remove();draw()}}))}
+box.append(el('input',{value:node.textContent.trim(),oninput:e=>node.textContent=node.textContent.replace(node.textContent.trim(),()=>e.target.value)}))}
+sec.querySelectorAll('a[href]').forEach(l=>box.append(el('label',{},'Link: '+l.textContent.trim(),el('input',{value:l.getAttribute('href'),oninput:e=>l.setAttribute('href',e.target.value)}))));
+form.append(box)})}
+go.onclick=async()=>{try{token=tok.value.trim();const f=await gh();sha=f.sha;
+data=new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g,'')),c=>c.charCodeAt(0))),'text/html');
+draw();login.hidden=true;save.hidden=false;cvbox.hidden=false;msg.textContent=''}catch(e){msg.textContent=e.message}};
+save.onclick=async()=>{try{save.disabled=true;
+const b=btoa(Array.from(new TextEncoder().encode('<!DOCTYPE html>\n'+data.documentElement.outerHTML),c=>String.fromCharCode(c)).join(''));
+const r=await gh({method:'PUT',body:JSON.stringify({message:'Update portfolio content',content:b,sha})});sha=r.content.sha;
+msg.textContent='Saved. The site updates in a few minutes.'}catch(e){msg.textContent=e.message}save.disabled=false};
+const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+const b64=u=>{let s='';new Uint8Array(u).forEach(x=>s+=String.fromCharCode(x));return btoa(s)};
+const key=raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']);
+const seal=async(k,d)=>{const iv=crypto.getRandomValues(new Uint8Array(12));return[b64(iv),b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,d))]};
+add.onclick=()=>{list.value+=(list.value.trim()?'\n':'')+hex()+' company name'};
+pub.onclick=async()=>{try{pub.disabled=true;
+const t=list.value.split('\n').map(l=>l.trim().split(' ')[0]).filter(Boolean);
+if(!pdf.files[0]||!t.length||t.some(x=>!/^[0-9a-f]{32}$/.test(x)))throw Error('Choose a PDF and use tokens made by the New token button.');
+const raw=crypto.getRandomValues(new Uint8Array(32));const[iv,file]=await seal(await key(raw),await pdf.files[0].arrayBuffer());
+const keys=[];for(const x of t){const[i,k]=await seal(await key(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x))),raw);keys.push({iv:i,k})}
+const url=API.replace('index.html','cv.enc.json'),headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json'};
+const old=await fetch(url,{headers,cache:'no-store'});if(!old.ok&&old.status!=404)throw Error('GitHub error '+old.status);
+const r=await fetch(url,{method:'PUT',headers,body:JSON.stringify({message:'Update CV vault',content:btoa(JSON.stringify({iv,file,keys})),sha:old.ok?(await old.json()).sha:undefined})});
+if(!r.ok)throw Error('GitHub error '+r.status);msg.textContent='CV published. Tokens work in a few minutes.'}catch(e){msg.textContent=e.message}pub.disabled=false};
+</script></body></html>
